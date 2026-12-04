@@ -1,38 +1,67 @@
-# Undervisited Radar — Roblox Breakout Forecaster
-
 [![make.fun · u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4](https://make.fun/badge/u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4.svg)](https://make.fun/bounty/u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4?utm_source=github&utm_medium=readme&utm_campaign=u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4)
 [![rank](https://make.fun/badge/u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4/hanafixampret/makefun-undervisited-radar/rank.svg)](https://make.fun/bounty/u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4)
 [![reward](https://make.fun/badge/u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4/hanafixampret/makefun-undervisited-radar/reward.svg)](https://make.fun/bounty/u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4?utm_source=github&utm_medium=readme&utm_campaign=u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4)
 
-Entry for the [make.fun bounty](https://make.fun/bounty/u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4): rank the next Roblox breakout games from a 14-day visit snapshot.
+# Undervisited Radar — Rank the Next Roblox Breakout
+
+A forecaster that reads one 14-day Roblox snapshot and ranks the games most
+likely to break out (reach 100,000 visits within 30 days), from under 25,000
+visits at snapshot time.
 
 ## Strategy
 
-`main.ts` (Node 22, standard library only) scores every eligible game
-(`visits < 25,000`) with a logistic-regression ranker over robust growth
-features, then emits at most 10 picks with breakout probability ≥ 0.25.
+An ensemble of two small gradient-boosted tree models, both fitted on the 12
+public practice snapshots:
 
-- **Breakouts are smooth steady growers; decoys are single-day spikes.**
-  The model uses a Theil–Sen median slope and its interaction with log-linear
-  fit quality — a naive OLS log-slope is inflated by end-spikes and fails.
-- **Young launches** (≤ 7 days) with strong favourites / session time can
-  break out from almost no history, so age interacts with those signals.
-- **Platform gate:** on no-breakout weeks the whole platform's last-3-days /
-  first-3-days total visits is 0.98–1.04 vs 1.14–2.09 on breakout weeks, so
-  below 1.08 the answer is the empty list (which scores 1.0 there).
-- **No forced picks:** weak weeks emit few or zero picks instead of 10 guesses.
+- **Classifier** (50 depth-2 trees): scores P(breakout) directly.
+- **Regressor** (50 depth-3 trees): predicts the log of a game's mean daily
+  visits over the 30 days after the snapshot; that turns into
+  P(future visits >= 100k) through a normal tail with sigma 1.0.
 
-Practice results (official kit checker, 12 public snapshots + brief example):
-**10/12 pass at bar 0.4, average score 0.707** (dev 80/96 practice points +
-4/4 brief example = 84/100); ~23 ms per case, far under the 2 s cap.
+Final score = 0.6 * classifier + 0.4 * regressor. Games scoring >= 0.20 are
+emitted best-first, at most 10. A weak week emits nothing, which scores 1.0
+when there really is no breakout.
+
+Features per game (25): robust level (median of the last 3 days, trimmed mean
+of the last 5), launch level for young games, median day-over-day log growth,
+OLS log-linear slope and fit quality over all 14 days, spike share, last day
+vs median, favorites ratio, session length, log age, young flags, log visits,
+log level vs log visits still needed, days of history, slope x fit-quality and
+favorites x session interactions — plus four platform features of the whole
+snapshot week (platform log slope, platform last-3 / first-3 ratio, platform
+level, count of strong growers) that calibrate how many breakouts to expect.
+
+The key traps the features are built to dodge: one-day spikes that fade within
+days (high spike share, poor log-linear fit), and fresh launches with only a
+few days of history (judged mostly on launch level and staying power, not on
+a slope fitted to 2–3 points).
 
 ## Run
 
 ```sh
-mkdir -p out
-MAKEFUN_INPUT_DIR=input MAKEFUN_OUTPUT_DIR=out node main.ts
+node main.ts <snapshot.json> <answer.json>
 ```
 
-Reads every `<id>.in` in the input directory and writes `<id>.out`
-(`{"ranked": ["g123", ...]}`) to the output directory. Deterministic, no
-network, no dependencies.
+Reads the snapshot, writes `{"ranked": [...]}`. Node 22, standard library
+only, no dependencies. About 0.2–0.4 s per snapshot (cap is 2 s).
+
+## Practice results (official checker)
+
+| case | score | bar | result |
+| --- | --- | --- | --- |
+| ex1 | 1.0000 | 1.0 | pass |
+| p01 | 0.4693 | 0.4 | pass |
+| p02 | 0.3869 | 0.4 | fail |
+| p03 | 0.7654 | 0.4 | pass |
+| p04 | 0.6448 | 0.4 | pass |
+| p05 | 0.6844 | 0.4 | pass |
+| p06 | 0.5102 | 0.4 | pass |
+| p07 | 0.7137 | 0.4 | pass |
+| p08 | 0.8630 | 0.4 | pass |
+| p09 | 1.0000 | 0.4 | pass |
+| p10 | 1.0000 | 0.4 | pass |
+| p11 | 1.0000 | 0.4 | pass |
+| p12 | 1.0000 | 0.4 | pass |
+
+11 of 12 practice snapshots pass (mean 0.753); leave-one-snapshot-out
+validation of the same approach scores 0.623 mean, 9 of 12.
